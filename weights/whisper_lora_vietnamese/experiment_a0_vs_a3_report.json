@@ -1,0 +1,28 @@
+{
+  "architecture": "PhoWhisper-small + Extended Cross-Attention & FFN LoRA",
+  "target_modules": [
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "out_proj",
+    "fc1",
+    "fc2"
+  ],
+  "filler_loss_weight": 1.5,
+  "a0_baseline": {
+    "a0_test_loss": 2.426039695739746,
+    "a0_test_wer": 28.33,
+    "a0_test_cer": 12.81,
+    "a0_test_filler_precision": 90.91,
+    "a0_test_filler_recall": 18.87,
+    "a0_test_filler_f1": 31.25
+  },
+  "a3_extended_lora": {
+    "a3_test_loss": 0.26137468218803406,
+    "a3_test_wer": 10.42,
+    "a3_test_cer": 4.64,
+    "a3_test_filler_precision": 95.83,
+    "a3_test_filler_recall": 86.79,
+    "a3_test_filler_f1": 91.09
+  }
+}

@@ -1,8 +1,8 @@
 ---
-base_model: openai/whisper-small
+base_model: vinai/PhoWhisper-small
 library_name: peft
 tags:
-- base_model:adapter:openai/whisper-small
+- base_model:adapter:vinai/PhoWhisper-small
 - lora
 - transformers
 ---

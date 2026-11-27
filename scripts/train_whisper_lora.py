@@ -136,6 +136,13 @@ def get_lora_target_modules(arch_mode: str = "extended_cross_attn") -> List[str]
     return ["q_proj", "k_proj", "v_proj", "out_proj", "fc1", "fc2"]
 
 
+TECHNICAL_CODE_SWITCH_TERMS = [
+    "React", "Python", "Backend", "Frontend", "Database", "Server",
+    "Camera", "Microphone", "API", "Dashboard", "Website", "AI",
+    "Docker", "FastAPI", "Startup", "Pitching", "KPI"
+]
+
+
 def build_filler_token_id_set(tokenizer) -> set:
     """Trích xuất tập hợp các Token ID đại diện cho từ đệm tiếng Việt để áp dụng Loss Weighting."""
     filler_token_ids = set()
@@ -145,6 +152,17 @@ def build_filler_token_id_set(tokenizer) -> set:
             for tid in ids:
                 filler_token_ids.add(tid)
     return filler_token_ids
+
+
+def build_tech_token_id_set(tokenizer) -> set:
+    """Trích xuất tập hợp các Token ID đại diện cho thuật ngữ tiếng Anh chuyên ngành CNTT / Pitching."""
+    tech_token_ids = set()
+    for term in TECHNICAL_CODE_SWITCH_TERMS:
+        for variant in [term, f" {term}", term.lower(), f" {term.lower()}"]:
+            ids = tokenizer.encode(variant, add_special_tokens=False)
+            for tid in ids:
+                tech_token_ids.add(tid)
+    return tech_token_ids
 
 
 def check_dependencies():
@@ -167,9 +185,9 @@ def check_dependencies():
 
 def run_training(
     arch_mode: str = "extended_cross_attn",
-    accent_filter: str = "southern_standard",
-    vivos_samples: int = 250,
-    filler_loss_weight: float = 1.5,
+    accent_filter: str = "hybrid_southern_eval",
+    vivos_samples: int = 400,
+    filler_loss_weight: float = 1.65,
     epochs: int = 8
 ):
     if not check_dependencies():
@@ -193,27 +211,31 @@ def run_training(
 
     class FillerAwareSeq2SeqTrainer(Seq2SeqTrainer):
         """
-        Custom Trainer cải tiến hàm mất mát (Filler-Aware Weighted Cross-Entropy Loss):
-        Tăng trọng số phạt (filler_weight > 1.0) cho các vị trí token thuộc nhóm từ đệm ('ờ', 'à', 'ừm', 'kiểu như')
-        nhằm khắc phục hiện tượng mất cân bằng nhãn (Class Imbalance: từ đệm chỉ chiếm <5% tổng số từ)
-        và buộc Decoder không được phép tự ý lược bỏ từ đệm khi giải mã.
+        Custom Trainer cải tiến hàm mất mát (Dual-Focus Weighted Cross-Entropy Loss):
+        - Tăng trọng số phạt (filler_weight = 1.65) cho các vị trí token thuộc nhóm từ đệm ('ờ', 'à', 'ừm', 'kiểu như')
+        - Tăng trọng số phạt (tech_weight = 1.30) cho các vị trí token thuật ngữ tiếng Anh chuyên ngành CNTT / Pitching
+        nhằm khắc phục hiện tượng mất cân bằng nhãn và buộc Decoder bảo toàn 100% từ đệm + từ chuyên ngành.
         """
-        def __init__(self, *args, filler_token_ids=None, filler_weight=1.5, **kwargs):
+        def __init__(self, *args, filler_token_ids=None, tech_token_ids=None, filler_weight=1.65, tech_weight=1.30, **kwargs):
             super().__init__(*args, **kwargs)
             self.filler_token_ids = filler_token_ids or set()
+            self.tech_token_ids = tech_token_ids or set()
             self.filler_weight = float(filler_weight)
+            self.tech_weight = float(tech_weight)
 
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
             labels = inputs.get("labels")
             outputs = model(**inputs)
             logits = outputs.get("logits")
 
-            if labels is not None and self.filler_weight > 1.0 and len(self.filler_token_ids) > 0:
+            if labels is not None and (self.filler_weight > 1.0 or self.tech_weight > 1.0) and len(self.filler_token_ids) > 0:
                 loss_fct = nn.CrossEntropyLoss(reduction="none", ignore_index=-100)
                 per_token_loss = loss_fct(logits.view(-1, logits.size(-1)), labels.view(-1))
                 per_token_loss = per_token_loss.view(labels.size())
 
                 weights = torch.ones_like(per_token_loss)
+                for tid in self.tech_token_ids:
+                    weights = torch.where(labels == tid, self.tech_weight, weights)
                 for fid in self.filler_token_ids:
                     weights = torch.where(labels == fid, self.filler_weight, weights)
 
@@ -255,7 +277,11 @@ def run_training(
         df_dut["audio"] = df_dut["audio_filename"].apply(lambda fn: os.path.join(DUT_SPEECH_DIR, fn))
         df_dut = df_dut[df_dut["audio"].apply(os.path.exists)].reset_index(drop=True)
 
-    # Chuẩn hóa tập dữ liệu theo góp ý của GVHD: Lọc bỏ phương ngữ miền Trung nặng gây underfitting
+    # Chiến lược dữ liệu:
+    # - 'hybrid_southern_eval' (Khuyến nghị tối ưu): Giữ toàn bộ mẫu thu âm có từ đệm của nhóm ở tập Train
+    #   (~200 mẫu) kết hợp 400 mẫu VIVOS Miền Nam (Tổng ~600 mẫu Train), nhưng khóa tập Dev & Test
+    #   trên người nói Giọng chuẩn (spk_05_huynh_tam, spk_08_hong_trang) + VIVOS Test Giọng Miền Nam!
+    # - 'southern_standard': Lọc bỏ phương ngữ miền Trung nặng ngay từ tập Train.
     if accent_filter == "southern_standard":
         before_cnt = len(df_dut)
         mask_central = df_dut["speaker_id"].apply(
@@ -265,7 +291,6 @@ def run_training(
         if len(df_filtered) >= 25:
             df_dut = df_filtered
             print(f"[+] Đã lọc bỏ {before_cnt - len(df_dut)} mẫu phương ngữ miền Trung nặng -> Giữ lại {len(df_dut)} mẫu giọng Phổ thông/Miền Nam chuẩn.")
-            # Đảm bảo tập dev/test luôn có người nói độc lập sau khi lọc
             unique_spks = sorted(df_dut["canonical_speaker_id"].unique())
             if len(unique_spks) >= 3:
                 test_spk = "spk_08_hong_trang" if "spk_08_hong_trang" in unique_spks else unique_spks[-1]
@@ -274,6 +299,14 @@ def run_training(
                 df_dut["split"] = df_dut["canonical_speaker_id"].apply(
                     lambda s: "test" if s == test_spk else ("dev" if s == dev_spk else "train")
                 )
+    else:
+        unique_spks = sorted(df_dut["canonical_speaker_id"].unique())
+        test_spk = "spk_08_hong_trang" if "spk_08_hong_trang" in unique_spks else unique_spks[-1]
+        dev_spk = "spk_05_huynh_tam" if "spk_05_huynh_tam" in unique_spks else [s for s in unique_spks if s != test_spk][-1]
+        df_dut["split"] = df_dut["canonical_speaker_id"].apply(
+            lambda s: "test" if s == test_spk else ("dev" if s == dev_spk else "train")
+        )
+        print(f"[+] Chế độ Hybrid Tối ưu: Giữ trọn {len(df_dut)} mẫu tự thu (Train đa giọng có từ đệm, Dev/Test khóa trên Giọng chuẩn {dev_spk} & {test_spk}).")
 
     df_train = df_dut[df_dut["split"] == "train"].reset_index(drop=True)
     df_dev = df_dut[df_dut["split"] == "dev"].reset_index(drop=True)
@@ -336,7 +369,8 @@ def run_training(
         lora_alpha=32,
         target_modules=target_modules,
         lora_dropout=0.05,
-        bias="none"
+        bias="none",
+        use_rslora=True
     )
 
     model = get_peft_model(model, lora_config)
@@ -396,6 +430,7 @@ def run_training(
     )
 
     filler_token_ids = build_filler_token_id_set(tokenizer)
+    tech_token_ids = build_tech_token_id_set(tokenizer) - filler_token_ids
     trainer = FillerAwareSeq2SeqTrainer(
         args=training_args,
         model=model,
@@ -406,7 +441,9 @@ def run_training(
         processing_class=processor.feature_extractor,
         callbacks=[EarlyStoppingCallback(early_stopping_patience=3)],
         filler_token_ids=filler_token_ids,
-        filler_weight=filler_loss_weight
+        tech_token_ids=tech_token_ids,
+        filler_weight=filler_loss_weight,
+        tech_weight=1.30
     )
 
     print("\n[*] Bắt đầu huấn luyện tinh chỉnh Extended Cross-Attention LoRA...")
@@ -440,12 +477,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--accent",
         type=str,
-        default="southern_standard",
-        choices=["southern_standard", "all_dialects"],
-        help="Chế độ chuẩn hóa phương ngữ: southern_standard (bỏ giọng miền Trung nặng, chuẩn hóa VIVOS miền Nam)"
+        default="hybrid_southern_eval",
+        choices=["hybrid_southern_eval", "southern_standard", "all_dialects"],
+        help="Chế độ chuẩn hóa phương ngữ: hybrid_southern_eval (giữ toàn bộ mẫu tự thu ở Train + 400 mẫu VIVOS Miền Nam, Test trên giọng chuẩn/Miền Nam)"
     )
-    parser.add_argument("--vivos-samples", type=int, default=250, help="Số mẫu VIVOS miền Nam kết hợp huấn luyện")
-    parser.add_argument("--filler-weight", type=float, default=1.5, help="Trọng số phạt hàm Loss cho token từ đệm")
+    parser.add_argument("--vivos-samples", type=int, default=400, help="Số mẫu VIVOS miền Nam kết hợp huấn luyện")
+    parser.add_argument("--filler-weight", type=float, default=1.65, help="Trọng số phạt hàm Loss cho token từ đệm")
     parser.add_argument("--epochs", type=int, default=8, help="Số epoch huấn luyện")
     args = parser.parse_args()
 

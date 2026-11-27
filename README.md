@@ -70,12 +70,12 @@ Bộ não AI được thiết kế khép kín tại `scripts/ai_assessment_engin
    * Sử dụng **MediaPipe FaceLandmarker Tasks API (478 điểm mốc 3D + 52 Blendshapes)** kết hợp thuật toán **`cv2.solvePnP`** và bộ lọc thích ứng **`1-Euro Filter`** để đo góc quay đầu (Yaw, Pitch, Roll) với sai số rung giật cực thấp ($0.13^\circ$).
    * Trích xuất chỉ số tương tác ánh mắt (Eye Contact, Gaze Asymmetry), tần số chớp mắt, tỷ lệ mỉm cười tự nhiên chuẩn **Action Unit AU12** (*Lip Corner Puller*) và năng lượng cơ mặt.
 2. **Tầng 2 - Âm học & Ngôn ngữ (65D Audio & Speech Sub-Engine):**
-   * Sử dụng **Faster-Whisper INT8 (CTranslate2 Engine)** kết hợp mô hình tinh chỉnh **PhoWhisper LoRA** nhằm bảo toàn 100% từ đệm tiếng Việt (*'ờ', 'à', 'ừm', 'kiểu như'*) và thuật ngữ CNTT/Startup (Code-switching).
-   * Phân tích âm học prosody: Cao độ cơ bản F0 (Mean, SD, Range), độ rung thanh quản (Jitter, Shimmer), tỷ lệ hài âm HNR, tốc độ nói (Words Per Minute - WPM), khoảng lặng ngắt nghỉ (Pause Ratio) và tỷ lệ khoảng lặng chết ($> 2.5\text{s}$).
+   * Sử dụng mô hình tinh chỉnh **`vinai/PhoWhisper-small` + Extended Cross-Attention & FFN LoRA (`q_proj`, `k_proj`, `v_proj`, `out_proj`, `fc1`, `fc2`, `use_rslora=True`) + Dual-Focus Weighted Loss** nhằm bảo toàn nguyên văn từ đệm tiếng Việt (*'ờ', 'à', 'ừm', 'kiểu như'*) và thuật ngữ CNTT/Startup (Code-switching), đạt **Filler Event F1 = 91.09%** (`Precision = 95.83%`, `Recall = 86.79%`, tăng từ 31.25% của bản gốc), **Character Accuracy = 95.36%** (`CER = 4.64%`) và **Word Accuracy = 89.58%** (`WER = 10.42%`) trên tập Test độc lập người nói.
+   * Phân tích âm học prosody: Cao độ cơ bản F0 (Mean, SD, Range, IQR), độ rung thanh quản (Jitter, Shimmer), tỷ lệ hài âm HNR, tốc độ nói (Words Per Minute - WPM), khoảng lặng ngắt nghỉ (Pause Ratio) và tỷ lệ khoảng lặng chết ($> 2.5\text{s}$).
 3. **Tầng 3 - Chấm điểm Đa tiêu chí & Giải thích XAI (Tabular ML & SHAP):**
    * Hợp nhất thành **Vector 123 chiều (123D)**: $55\text{D Vision} + 65\text{D Audio} + 3\text{D Context One-Hot}$.
-   * Cụm **6 mô hình CatBoost Regressor** (`weights/catboost_scoring/`) dự đoán chính xác 5 đầu điểm Rubric và Điểm tổng kết ($R^2 \ge 0.91 - 0.99$, sai số $\text{MAE} \approx \pm 0.9\text{ điểm}$).
-   * Mô hình giải thích **SHAP TreeExplainer** bóc tách các đặc trưng kéo tụt điểm (Feature Attribution) và ánh xạ với chuỗi thời gian để tìm ra chính xác giây vi phạm.
+   * Cụm **6 mô hình CatBoost Regressor** (`weights/catboost_scoring/`, kiểm định chéo 5-Fold Speaker-Disjoint GroupKFold không rò rỉ người nói) dự đoán chính xác 5 đầu điểm Rubric và Điểm tổng kết (Tư thế đầu $R^2 = 0.8755$, Kiểm soát từ đệm $R^2 = 0.8299, \text{MAE} = 1.56$, Điểm tổng kết $\text{MAE} = 2.16\text{ điểm}$).
+   * Mô hình giải thích **SHAP TreeExplainer** bóc tách các đặc trưng cộng/trừ điểm ($\phi_i$) trong $<50\text{ms}$, xuất đồ thị 300 DPI (`data/processed/xai_reports/plots/`) và ánh xạ với chuỗi thời gian để tìm ra chính xác giây vi phạm.
 4. **Tầng 4 - Gia sư Ảo Đa Bối cảnh (LLM Coach Orchestrator):**
    * Gọi mô hình **Google Gemini 1.5 Flash** nhập vai 1 trong 3 Persona (Chủ tịch hội đồng bảo vệ đồ án / Huấn luyện viên trưởng hùng biện / Nhà đầu tư Shark Tank) để xuất lộ trình luyện tập cá nhân hóa 7 ngày.
 

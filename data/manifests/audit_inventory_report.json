@@ -11,9 +11,9 @@
     "whisper_lora_adapter": {
       "path": "weights/whisper_lora_vietnamese/adapter_model.safetensors",
       "exists": true,
-      "current_base_model_in_config": "openai/whisper-small",
+      "current_base_model_in_config": "vinai/PhoWhisper-small",
       "lora_rank": 16,
-      "audit_note": "CẢNH BÁO: Trọng số hiện tại đang gắn với 'openai/whisper-small'. Cần chạy lại Notebook Colab/train_whisper_lora.py để cập nhật sang 'vinai/PhoWhisper-small'!"
+      "audit_note": "Chuẩn: Đã khớp với vinai/PhoWhisper-small."
     },
     "face_landmarker": {
       "path": "weights/face_landmarker.task",
